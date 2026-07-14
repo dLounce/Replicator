@@ -51,8 +51,10 @@ def run_script(
             "error": f"Experiment timed out after {timeout_seconds} seconds.",
         }
 
-    stdout = trim_log(completed.stdout)
-    stderr = trim_log(completed.stderr)
+    raw_stdout = completed.stdout or ""
+    raw_stderr = completed.stderr or ""
+    stdout = trim_log(raw_stdout)
+    stderr = trim_log(raw_stderr)
     if completed.returncode != 0:
         return {
             "ok": False,
@@ -64,7 +66,7 @@ def run_script(
             "error": "Experiment exited with a non-zero status.",
         }
 
-    results, parse_error = parse_results(stdout)
+    results, parse_error = parse_results(raw_stdout)
     return {
         "ok": parse_error is None,
         "run_id": run_id,
