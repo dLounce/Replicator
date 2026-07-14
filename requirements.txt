@@ -1,0 +1,9 @@
+openai
+python-dotenv
+requests
+PyMuPDF
+numpy
+scikit-learn
+torch
+fastapi
+uvicorn
