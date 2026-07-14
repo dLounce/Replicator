@@ -40,14 +40,21 @@ def get_client() -> tuple[Any, str]:
     )
 
 
-def chat(messages: list[dict[str, str]], temperature: float = 0.2) -> str:
+def chat(
+    messages: list[dict[str, str]],
+    temperature: float = 0.2,
+    max_tokens: int | None = None,
+) -> str:
     """Send chat messages and return the assistant's non-empty text response."""
     client, model = get_client()
-    completion = client.chat.completions.create(
-        model=model,
-        messages=messages,
-        temperature=temperature,
-    )
+    request: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+    }
+    if max_tokens is not None:
+        request["max_tokens"] = max_tokens
+    completion = client.chat.completions.create(**request)
     content = completion.choices[0].message.content
     if not content or not content.strip():
         raise RuntimeError("The model returned an empty response.")

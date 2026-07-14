@@ -66,6 +66,7 @@ def extract_claims(paper: dict[str, Any]) -> list[dict[str, Any]]:
             {"role": "user", "content": build_claim_prompt(paper)},
         ],
         temperature=0,
+        max_tokens=3000,
     )
     payload = parse_json_response(response)
     raw_claims = payload.get("claims") if isinstance(payload, dict) else None
@@ -167,9 +168,12 @@ Rules:
 - Every id must be unique snake_case. Never use display names as metric keys.
 - Use fraction values for accuracies and percentages (89.7% becomes 0.897).
 - Use small_scale_reproducible only for a deterministic CPU experiment that can finish in five minutes.
-- Use eval_verifiable only when public weights or an API are needed but accessible.
+- A public dataset plus a lightweight local scikit-learn baseline is small_scale_reproducible, not eval_verifiable.
+- Use eval_verifiable only when public pretrained weights or a remote API are required for the metric.
 - Use unverifiable otherwise and explain the compute/data/access blocker.
 - Do not silently skip major numeric claims. Include an honest classification for each.
+- For benchmark tables, classify no more than one claim as small_scale_reproducible. Choose the lowest-compute configuration available, preferring a decision tree, linear model, or naive Bayes; classify heavier rows with explicit budget reasons.
+- Do not list standalone dataset-size facts as claims when the paper's benchmark metrics are the main quantitative contribution.
 
 Paper title: {paper['title']}
 Abstract: {paper['abstract']}
@@ -188,10 +192,13 @@ def generate_experiment_code(
         prompt = f"""Repair the experiment below. Return only the complete replacement Python file.
 
 The previous script and its failure are both included. Address the failure rather
-than repeating the same design. Keep the claim and all output rules unchanged.
+than repeating the same design. Follow every experiment requirement below.
 
 Claim:
 {json.dumps(claim, indent=2)}
+
+Experiment requirements:
+{experiment_requirements(claim['id'])}
 
 Previous script:
 ```python
@@ -209,15 +216,7 @@ Claim:
 {json.dumps(claim, indent=2)}
 
 Experiment requirements:
-- It must run on CPU in under five minutes and use a fixed random seed.
-- It accepts optional slider parameters only as a JSON string in sys.argv[1].
-- It has no argparse, input(), or plt.show().
-- If it calls sklearn.datasets.fetch_openml, pass as_frame=False.
-- Use current scikit-learn APIs; GradientBoostingClassifier must use loss='log_loss', not 'deviance'.
-- Store the requested numeric metric under exactly {claim['id']!r} in a dictionary.
-- Its final non-empty statement must be:
-  print("RESULTS_JSON:", json.dumps(results))
-- Do not use any display name as a RESULTS_JSON key.
+{experiment_requirements(claim['id'])}
 
 Paper context:
 {paper_context(paper['text'])}"""
@@ -230,8 +229,44 @@ Paper context:
             {"role": "user", "content": prompt},
         ],
         temperature=0.1,
+        max_tokens=3500,
     )
-    return strip_code_fence(response)
+    return ensure_parameter_prelude(strip_code_fence(response))
+
+
+def experiment_requirements(claim_id: str) -> str:
+    """Return the generated-script contract used for both initial and repair calls."""
+    return f"""- It must run on CPU in under five minutes and use a fixed random seed.
+- It accepts optional slider parameters only as a JSON string in sys.argv[1].
+- Begin the file exactly with these three lines:
+  import json
+  import sys
+  params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {{}}
+- It has no argparse, input(), or plt.show().
+- If it calls sklearn.datasets.fetch_openml, pass as_frame=False.
+- Use current scikit-learn APIs; GradientBoostingClassifier must use loss='log_loss', not 'deviance'.
+- Store the requested numeric metric under exactly {claim_id!r} in a dictionary.
+- Do not define a main() function or add an if __name__ == "__main__" block.
+- Its exact final non-empty line must be:
+  print("RESULTS_JSON:", json.dumps(results))
+- Do not place a comment, code, or Markdown fence after that print line.
+- Do not use any display name as a RESULTS_JSON key."""
+
+
+def ensure_parameter_prelude(code: str) -> str:
+    """Add the required JSON parameter parser when a model omits it.
+
+    The experiment may choose not to expose a slider yet, but it must still be
+    safely rerunnable by the future UI with a JSON argument.
+    """
+    if "sys.argv" in code and "json.loads" in code:
+        return code
+    prelude = (
+        "import json\n"
+        "import sys\n"
+        "params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}\n\n"
+    )
+    return prelude + code
 
 
 def validate_claims(raw_claims: list[Any]) -> list[dict[str, Any]]:
